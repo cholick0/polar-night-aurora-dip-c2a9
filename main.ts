@@ -62,7 +62,7 @@ function impactBps(symbol: string, notional: bigint): number {
 function decide(account: { cash_quote_units: string; equity_quote_units: string; positions: Pos[] }): Order[] {
   if (!hello || seq < (hello.warmup_bars ?? 0)) return [];
   const equity = BigInt(account.equity_quote_units);
-  const cash = BigInt(account.cash_quote_units);
+  let cash = BigInt(account.cash_quote_units);
   const minNotional = BigInt(hello.fees.min_notional_quote_units);
   const held = new Map(account.positions.map((p) => [p.symbol, p]));
   const orders: Order[] = [];
@@ -71,6 +71,7 @@ function decide(account: { cash_quote_units: string; equity_quote_units: string;
   for (const p of account.positions) exposure += valueOf(p.symbol, BigInt(p.qty));
 
   const sell = (p: Pos) => {
+    if (orders.length >= hello!.caps.max_orders_per_bar) return;
     orders.push({ side: 'sell', client_id: id(), symbol: p.symbol, qty: p.qty, max_slippage_bps: SLIP });
     exposure -= valueOf(p.symbol, BigInt(p.qty));
     mode.delete(p.symbol);
@@ -84,8 +85,10 @@ function decide(account: { cash_quote_units: string; equity_quote_units: string;
     // Never churn tiny top-ups: a fresh position must clear 2.5% of equity.
     if (want < (equity * 250n) / 10000n || want < minNotional) return false;
     if (impactBps(symbol, want) > 60) return false;
+    if (orders.length >= hello!.caps.max_orders_per_bar) return false;
     orders.push({ side: 'buy', client_id: id(), symbol, notional_quote_units: want.toString(), max_slippage_bps: SLIP });
     exposure += want;
+    cash -= want; // sells this reply fill at the next open; they never fund these buys
     return true;
   };
 
